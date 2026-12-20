@@ -1,0 +1,119 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: SeatSutra AI — Deterministic wedding seating optimization engine (API Gateway, Step Functions, 4 Python Lambdas, DynamoDB, CloudWatch).
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 15
+    MemorySize: 512
+    Architectures:
+      - arm64
+    Tracing: Active
+
+Resources:
+  SeatingStateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-seating-state'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: executionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: executionId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  ValidateGuestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/validate_guests/
+      Handler: handler.lambda_handler
+      Description: Validates guest IDs, family integrity, active and reserve capacities.
+
+  CheckConstraintsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/check_constraints/
+      Handler: handler.lambda_handler
+      Description: Detects contradictory hard rules and verifies locked/protected seats.
+
+  OptimizeSeatingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/optimize_seating/
+      Handler: handler.lambda_handler
+      Description: Runs deterministic MRV greedy assignment with bounded minimal-displacement swaps.
+
+  GenerateSummaryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambdas/generate_summary/
+      Handler: handler.lambda_handler
+      Description: Independently validates final assignment, computes diff, persists execution in DynamoDB.
+      Environment:
+        Variables:
+          STATE_TABLE_NAME: !Ref SeatingStateTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SeatingStateTable
+
+  SeatingStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub '${AWS::StackName}-workflow'
+      Type: EXPRESS
+      DefinitionUri: statemachine/seatsutra.asl.json
+      DefinitionSubstitutions:
+        ValidateGuestsArn: !GetAtt ValidateGuestsFunction.Arn
+        CheckConstraintsArn: !GetAtt CheckConstraintsFunction.Arn
+        OptimizeSeatingArn: !GetAtt OptimizeSeatingFunction.Arn
+        GenerateSummaryArn: !GetAtt GenerateSummaryFunction.Arn
+      Policies:
+        - LambdaInvokePolicy:
+            FunctionName: !Ref ValidateGuestsFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref CheckConstraintsFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref OptimizeSeatingFunction
+        - LambdaInvokePolicy:
+            FunctionName: !Ref GenerateSummaryFunction
+      Logging:
+        Level: ALL
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt WorkflowLogGroup.Arn
+
+  WorkflowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/vendedlogs/states/${AWS::StackName}-workflow'
+      RetentionInDays: 14
+
+  SeatSutraApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL to set as AWS_API_GATEWAY_URL
+    Value: !Sub 'https://${SeatSutraApi}.execute-api.${AWS::Region}.amazonaws.com'
+  StateMachineArn:
+    Description: Step Functions State Machine ARN
+    Value: !Ref SeatingStateMachine
+  DynamoTableName:
+    Description: DynamoDB Seating State Table
+    Value: !Ref SeatingStateTable

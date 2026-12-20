@@ -1,0 +1,6 @@
+{
+  "name": "SeatSutra AI",
+  "description": "Every Guest. The Right Place. An interactive 3D wedding seating intelligence platform with deterministic constraint solving and AWS Step Functions orchestration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

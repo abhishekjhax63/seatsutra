@@ -1,0 +1,55 @@
+{
+  "Comment": "SeatSutra AI 4-stage deterministic seating optimization workflow",
+  "StartAt": "ValidateGuests",
+  "States": {
+    "ValidateGuests": {
+      "Type": "Task",
+      "Resource": "${ValidateGuestsArn}",
+      "Next": "ValidateOk?",
+      "TimeoutSeconds": 10
+    },
+    "ValidateOk?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.validation.ok",
+          "BooleanEquals": true,
+          "Next": "CheckConstraints"
+        }
+      ],
+      "Default": "WorkflowHalted"
+    },
+    "CheckConstraints": {
+      "Type": "Task",
+      "Resource": "${CheckConstraintsArn}",
+      "Next": "ConstraintsOk?",
+      "TimeoutSeconds": 10
+    },
+    "ConstraintsOk?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.constraints.ok",
+          "BooleanEquals": true,
+          "Next": "OptimizeSeating"
+        }
+      ],
+      "Default": "WorkflowHalted"
+    },
+    "OptimizeSeating": {
+      "Type": "Task",
+      "Resource": "${OptimizeSeatingArn}",
+      "Next": "GenerateSummary",
+      "TimeoutSeconds": 15
+    },
+    "GenerateSummary": {
+      "Type": "Task",
+      "Resource": "${GenerateSummaryArn}",
+      "End": true,
+      "TimeoutSeconds": 10
+    },
+    "WorkflowHalted": {
+      "Type": "Succeed"
+    }
+  }
+}
